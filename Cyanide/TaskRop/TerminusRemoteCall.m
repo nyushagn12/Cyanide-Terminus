@@ -399,17 +399,23 @@ static bool ts_inject_guard(ts_session_t *s, uint64_t thread, uint64_t task, uin
             // Some slots need exact write; try exact as fallback.
             if (!ts_write64(thread + off_thread_ast - 4, astnq)) return false;
         }
-        uint64_t cpu = 0;
-        if (ts_kread_ptr(thread + 0x1b8ULL, &cpu) && ts_is_kptr(cpu)) {
-            uint64_t active = 0;
-            if (ts_read64(cpu + 0x30ULL, &active) && active == thread) {
-                uint64_t pq = 0;
-                if (ts_read64(cpu + 0x4cULL - 4, &pq)) {
-                    uint64_t pnq = pq | (TS_AST_GUARD << 32);
-                    if (!ts_kmax64(cpu + 0x4cULL - 4, pnq))
-                        (void)ts_write64(cpu + 0x4cULL - 4, pnq);
+        // The target thread can be migrating CPUs; kick whichever CPU it is
+        // active on (same retry pattern as the verified Terminus demo).
+        for (int c = 0; c < 20; c++) {
+            uint64_t cpu = 0;
+            if (ts_kread_ptr(thread + 0x1b8ULL, &cpu) && ts_is_kptr(cpu)) {
+                uint64_t active = 0;
+                if (ts_read64(cpu + 0x30ULL, &active) && active == thread) {
+                    uint64_t pq = 0;
+                    if (ts_read64(cpu + 0x4cULL - 4, &pq)) {
+                        uint64_t pnq = pq | (TS_AST_GUARD << 32);
+                        if (!ts_kmax64(cpu + 0x4cULL - 4, pnq))
+                            (void)ts_write64(cpu + 0x4cULL - 4, pnq);
+                    }
+                    break;
                 }
             }
+            usleep(5000);
         }
         printf("[TRC] guard: thread=%#llx task=%#llx guard=%#x code=%#llx\n",
                (unsigned long long)thread, (unsigned long long)task,
@@ -460,11 +466,6 @@ static bool ts_verify_actions(uint64_t thread, mach_port_t exceptionPort)
     (void)ts_read64(actions + 1ULL * 0x20ULL, &badRaw);
     uint64_t guard = ts_unpac(guardRaw);
     uint64_t bad = ts_unpac(badRaw);
-    printf("[TRC] action verify thread=%#llx tro=%#llx actions=%#llx "
-           "guard=%#llx badacc=%#llx expect=%#llx\n",
-           (unsigned long long)thread, (unsigned long long)tro,
-           (unsigned long long)actions, (unsigned long long)guard,
-           (unsigned long long)bad, (unsigned long long)expected);
     if (!exceptionPort) return true;
     return expected && guard == expected && bad == expected;
 }
@@ -598,6 +599,10 @@ static bool ts_install_exception_port(ts_session_t *s, mach_port_t exceptionPort
             }
             usleep(5000);
         }
+    }
+    if (swapDone) {
+        printf("[TRC] install: action verify thread=%#llx port=%#x ok=%d\n",
+               (unsigned long long)currThread, exceptionPort, actionOk ? 1 : 0);
     }
     for (int h = 0; h < 40; h++) {
         uint64_t hk = 0;
