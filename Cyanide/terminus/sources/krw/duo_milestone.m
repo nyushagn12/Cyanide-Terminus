@@ -10754,11 +10754,74 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
                 @"SpringBoard has no non-main target thread");
             goto cleanup;
         }
-        targetThread = secondThread;
+        if (KRWDuoRemoteCallCurrentTarget() ==
+                KRWDuoRemoteCallTarget24A446A15) {
+            // The second list thread can be blocked in an indefinite kernel
+            // wait, so AST_GUARD is never consumed and the first-exception
+            // wait times out. Prefer a runnable non-main thread.
+            uint64_t listHead = targetTask + o->task_threads;
+            uint64_t cur = firstThread;
+            uint64_t prev = listHead;
+            uint64_t firstRunnable = 0, firstRunnablePrev = 0;
+            uint64_t nonMainRunnable = 0, nonMainRunnablePrev = 0;
+            for (unsigned index = 0; index < 64 && cur; ++index) {
+                uint32_t tstate = 0;
+                uint64_t topts = 0;
+                NSError *scanError = nil;
+                if (!RCRead32(cur + 0x1f0, &tstate, &scanError,
+                              @"SpringBoard thread state") ||
+                    !RCRead64(cur + o->thread_options, &topts, &scanError,
+                              @"SpringBoard thread options")) {
+                    break;
+                }
+                RCLog(logger,
+                      @"RC DUO TARGET_SCAN idx=%u thread=0x%016llx state=0x%x options=0x%016llx",
+                      index, cur, tstate, topts);
+                BOOL blocked = (tstate & (0x01U | 0x02U | 0x08U |
+                                          0x10U | 0x20U | 0x80U)) != 0;
+                BOOL runnable = (tstate & 0x04U) != 0 && !blocked &&
+                    (topts & kRCThreadInMachException) == 0;
+                if (runnable) {
+                    if (!firstRunnable) {
+                        firstRunnable = cur;
+                        firstRunnablePrev = prev;
+                    }
+                    if (cur != firstThread && !nonMainRunnable) {
+                        nonMainRunnable = cur;
+                        nonMainRunnablePrev = prev;
+                        break;
+                    }
+                }
+                uint64_t next = 0;
+                if (!RCReadPointer(cur + o->thread_task_threads, &next,
+                                   &scanError, @"SpringBoard thread next") ||
+                    !next || next == cur || next == listHead) {
+                    break;
+                }
+                prev = cur;
+                cur = next;
+            }
+            if (nonMainRunnable) {
+                targetThread = nonMainRunnable;
+                targetExpectedPrev = nonMainRunnablePrev;
+            } else if (firstRunnable) {
+                targetThread = firstRunnable;
+                targetExpectedPrev = firstRunnablePrev;
+            } else {
+                targetThread = secondThread;
+                targetExpectedPrev = firstThread;
+            }
+            RCLog(logger,
+                  @"RC DUO TARGET_PICK thread=0x%016llx prev=0x%016llx runnable_nonmain=%d runnable_any=%d",
+                  targetThread, targetExpectedPrev,
+                  nonMainRunnable != 0, firstRunnable != 0);
+        } else {
+            targetThread = secondThread;
+            targetExpectedPrev = firstThread;
+        }
         /* This kernel's thread_task_threads prev link stores the previous
          * thread pointer for non-first threads (the first thread's prev is
          * the task's thread-list head address). */
-        targetExpectedPrev = firstThread;
     }
     if (!RCReadPointer(targetThread + o->thread_t_tro, &targetTro,
                        &operationError, @"SpringBoard thread_ro") ||
