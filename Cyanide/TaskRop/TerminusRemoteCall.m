@@ -500,8 +500,8 @@ static bool ts_install_exception_port(ts_session_t *s, mach_port_t exceptionPort
         mach_port_deallocate(mach_task_self(), machThread);
         return false;
     }
-    arm_thread_state64_set_pc_fptr((arm_thread_state64_t *)&state, setPortFn);
-    arm_thread_state64_set_lr_fptr((arm_thread_state64_t *)&state, pthreadExitFn);
+    arm_thread_state64_set_pc_fptr(state, setPortFn);
+    arm_thread_state64_set_lr_fptr(state, pthreadExitFn);
     uint64_t exceptionMask = EXC_MASK_GUARD | EXC_MASK_BAD_ACCESS |
         EXC_MASK_BAD_INSTRUCTION | EXC_MASK_BREAKPOINT | EXC_MASK_ARITHMETIC;
     state.__x[0] = s->dummyMach;
