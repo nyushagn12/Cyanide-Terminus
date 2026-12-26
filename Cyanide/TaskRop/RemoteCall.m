@@ -33,6 +33,7 @@
 #import "../kexploit/ksafe.h"
 #import "../kexploit/krw.h"
 #import "../kexploit/offsets.h"
+#import "../kexploit/kernel_backend.h"
 #import "../kexploit/kutils.h"
 #import "../kexploit/persistence.h"
 #import "../kexploit/xpaci.h"
@@ -4538,7 +4539,11 @@ static void *rc_init_watchdog_main(void *arg) {
     RcInitWatchdogArg wdArg = *(RcInitWatchdogArg *)arg;
     free(arg);
     uint64_t gen = wdArg.gen;
-    for (int i = 0; i < RC_INIT_WATCHDOG_SECONDS; i++) {
+    // The Terminus backend loads an ANE carrier per write on this profile;
+    // RemoteCall init can legitimately take tens of seconds. Do not abort a
+    // slow-but-progressing hijack with the DarkSword 12 s watchdog.
+    int watchdogSeconds = cy_kernel_is_terminus() ? 180 : RC_INIT_WATCHDOG_SECONDS;
+    for (int i = 0; i < watchdogSeconds; i++) {
         sleep(1);
         if (atomic_load_explicit(&g_rc_init_watchdog_gen, memory_order_acquire) != gen)
             return NULL;   // init returned (any result) — healthy, nothing to do
@@ -4578,7 +4583,7 @@ static void *rc_init_watchdog_main(void *arg) {
     pthread_mutex_unlock(&g_rc_init_watchdog_mutex);
     printf("[RemoteCall] INIT WATCHDOG: no init completion in %d s — init thread "
            "wedged (TH_UNINT); external abort: un-arm + drain + guard restore\n",
-           RC_INIT_WATCHDOG_SECONDS);
+           watchdogSeconds);
     log_user("[WARN] Injection wedged and was aborted by the init watchdog — the "
              "app is safe, but a system-process thread is stuck uninterruptibly "
              "and the device will likely reboot on its own within ~2 minutes. "
@@ -5143,7 +5148,8 @@ static int init_remote_call_internal(const char* process, bool useMigFilterBypas
     // TH_UNINT inside the exception-ports MIG trap — that window is shrunk by
     // the round-30 willResignActive early gate + pre-trap stop checks; this
     // budget bounds everything userspace CAN bound.)
-    const uint64_t kInitHardBudgetNs = 8ULL * 1000000000ULL;   // 8 s
+    const uint64_t kInitHardBudgetNs =
+        (cy_kernel_is_terminus() ? 180ULL : 8ULL) * 1000000000ULL;
     const uint64_t initStartNs = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
     uint64_t triedThreads[16];
     int triedCount = 0;
