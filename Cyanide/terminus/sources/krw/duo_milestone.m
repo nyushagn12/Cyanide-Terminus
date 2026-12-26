@@ -10522,6 +10522,8 @@ static BOOL RCDuoGeneralSessionLoop(
     RCLog(logger,
           @"RC DUO GENERAL_READY pid=%d gadget=0x%016llx arg=x%u",
           (int)targetPID, gadget, (unsigned)gadgetArg);
+    unsigned long generalCallCount = 0;
+    CFAbsoluteTime generalStarted = CFAbsoluteTimeGetCurrent();
 
     for (;;) {
         RCDuoGeneralCommandKind kind = RCDuoGeneralCommandNone;
@@ -10558,6 +10560,13 @@ static BOOL RCDuoGeneralSessionLoop(
         uint64_t result = 0;
         switch (kind) {
             case RCDuoGeneralCommandCallName: {
+                generalCallCount++;
+                if ((generalCallCount % 250) == 0) {
+                    RCLog(logger,
+                        @"RC DUO PROGRESS calls=%lu last=%s elapsed_s=%.1f",
+                        generalCallCount, name,
+                        CFAbsoluteTimeGetCurrent() - generalStarted);
+                }
                 uint64_t function = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT,
                                                               name);
                 if (!function) {
@@ -10762,8 +10771,8 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
             uint64_t listHead = targetTask + o->task_threads;
             uint64_t cur = firstThread;
             uint64_t prev = listHead;
-            uint64_t firstRunnable = 0, firstRunnablePrev = 0;
             uint64_t nonMainRunnable = 0, nonMainRunnablePrev = 0;
+            uint64_t nonMainInterruptible = 0, nonMainInterruptiblePrev = 0;
             for (unsigned index = 0; index < 64 && cur; ++index) {
                 uint32_t tstate = 0;
                 uint64_t topts = 0;
@@ -10779,17 +10788,19 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
                       index, cur, tstate, topts);
                 BOOL blocked = (tstate & (0x01U | 0x02U | 0x08U |
                                           0x10U | 0x20U | 0x80U)) != 0;
+                BOOL unusable = (tstate & (0x02U | 0x08U |
+                                            0x10U | 0x20U | 0x80U)) != 0;
                 BOOL runnable = (tstate & 0x04U) != 0 && !blocked &&
                     (topts & RCThreadInMachException) == 0;
-                if (runnable) {
-                    if (!firstRunnable) {
-                        firstRunnable = cur;
-                        firstRunnablePrev = prev;
-                    }
-                    if (cur != firstThread && !nonMainRunnable) {
+                if (index != 0 && (topts & RCThreadInMachException) == 0) {
+                    if (runnable && !nonMainRunnable) {
                         nonMainRunnable = cur;
                         nonMainRunnablePrev = prev;
                         break;
+                    }
+                    if (!unusable && !nonMainInterruptible) {
+                        nonMainInterruptible = cur;
+                        nonMainInterruptiblePrev = prev;
                     }
                 }
                 uint64_t next = 0;
@@ -10804,17 +10815,17 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
             if (nonMainRunnable) {
                 targetThread = nonMainRunnable;
                 targetExpectedPrev = nonMainRunnablePrev;
-            } else if (firstRunnable) {
-                targetThread = firstRunnable;
-                targetExpectedPrev = firstRunnablePrev;
+            } else if (nonMainInterruptible) {
+                targetThread = nonMainInterruptible;
+                targetExpectedPrev = nonMainInterruptiblePrev;
             } else {
                 targetThread = secondThread;
                 targetExpectedPrev = firstThread;
             }
             RCLog(logger,
-                  @"RC DUO TARGET_PICK thread=0x%016llx prev=0x%016llx runnable_nonmain=%d runnable_any=%d",
-                  targetThread, targetExpectedPrev,
-                  nonMainRunnable != 0, firstRunnable != 0);
+                  @"RC DUO TARGET_PICK thread=0x%016llx prev=0x%016llx main=0x%016llx runnable_nonmain=%d interruptible_nonmain=%d",
+                  targetThread, targetExpectedPrev, firstThread,
+                  nonMainRunnable != 0, nonMainInterruptible != 0);
         } else {
             targetThread = secondThread;
             targetExpectedPrev = firstThread;
