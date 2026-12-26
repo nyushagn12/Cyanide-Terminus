@@ -50,11 +50,17 @@ bool thread_clear_in_mach_exception(uint64_t thread)
     if (!is_kaddr_valid(thread)) return false;
     uint64_t q = kread64(thread + KRW27_THREAD_OPTIONS);
     if (!(q & KRW27_TH_IN_MACH_EXCEPTION)) return true;
-    uint32_t options = (uint32_t)q & ~KRW27_TH_IN_MACH_EXCEPTION;
+    // Terminus's H12/H18 zero graph can republish residue on a bare zero;
+    // exact-zero the qword, then restore the low 16 option bits through the
+    // max carrier with a nonzero high padding lane (matches the verified
+    // 24A446 installer path). Only bit 15 is required to be clear.
+    uint32_t options = (uint32_t)q & 0xffffU & ~KRW27_TH_IN_MACH_EXCEPTION;
+    if (!krw_is_ready()) return false;
     kwrite64(thread + KRW27_THREAD_OPTIONS, 0);
+    if (kread64(thread + KRW27_THREAD_OPTIONS) & KRW27_TH_IN_MACH_EXCEPTION)
+        return false;
     uint64_t desired = (1ULL << 32) | (uint64_t)options;
-    if (krw_is_ready())
-        (void)krw_kmax64(thread + KRW27_THREAD_OPTIONS, desired);
+    (void)krw_kmax64(thread + KRW27_THREAD_OPTIONS, desired);
     uint64_t q2 = kread64(thread + KRW27_THREAD_OPTIONS);
     return (q2 & KRW27_TH_IN_MACH_EXCEPTION) == 0;
 }
