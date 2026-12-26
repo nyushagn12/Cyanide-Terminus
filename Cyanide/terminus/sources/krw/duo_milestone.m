@@ -10780,7 +10780,7 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
                 BOOL blocked = (tstate & (0x01U | 0x02U | 0x08U |
                                           0x10U | 0x20U | 0x80U)) != 0;
                 BOOL runnable = (tstate & 0x04U) != 0 && !blocked &&
-                    (topts & kRCThreadInMachException) == 0;
+                    (topts & RCThreadInMachException) == 0;
                 if (runnable) {
                     if (!firstRunnable) {
                         firstRunnable = cur;
