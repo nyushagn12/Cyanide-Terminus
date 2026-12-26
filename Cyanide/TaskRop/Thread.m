@@ -23,12 +23,52 @@
 
 // xnu-11417.140.69/bsd/sys/reason.h
 #define OS_REASON_GUARD         23
+#define KRW27_THREAD_MACHINE_FLAGS 0x100U
+#define KRW27_THREAD_OPTIONS       0xc8U
+#define KRW27_DISABLE_USER_JOP     0x1U
+#define KRW27_TH_IN_MACH_EXCEPTION 0x8000U
+
+bool thread_disable_user_jop(uint64_t thread)
+{
+    if (!cy_kernel_is_terminus()) return true;
+    if (!is_kaddr_valid(thread)) return false;
+    uint64_t q = kread64(thread + KRW27_THREAD_MACHINE_FLAGS);
+    uint32_t flags = (uint32_t)q;
+    if (flags & KRW27_DISABLE_USER_JOP) return true;
+    uint64_t desired = (1ULL << 32) |
+        (uint64_t)(flags | KRW27_DISABLE_USER_JOP);
+    if (!krw_is_ready() || krw_kmax64(thread + KRW27_THREAD_MACHINE_FLAGS,
+                                      desired) != KRWStatusOK)
+        return false;
+    uint64_t q2 = kread64(thread + KRW27_THREAD_MACHINE_FLAGS);
+    return ((uint32_t)q2 & KRW27_DISABLE_USER_JOP) != 0;
+}
+
+bool thread_clear_in_mach_exception(uint64_t thread)
+{
+    if (!cy_kernel_is_terminus()) return true;
+    if (!is_kaddr_valid(thread)) return false;
+    uint64_t q = kread64(thread + KRW27_THREAD_OPTIONS);
+    if (!(q & KRW27_TH_IN_MACH_EXCEPTION)) return true;
+    uint32_t options = (uint32_t)q & ~KRW27_TH_IN_MACH_EXCEPTION;
+    kwrite64(thread + KRW27_THREAD_OPTIONS, 0);
+    uint64_t desired = (1ULL << 32) | (uint64_t)options;
+    if (krw_is_ready())
+        (void)krw_kmax64(thread + KRW27_THREAD_OPTIONS, desired);
+    uint64_t q2 = kread64(thread + KRW27_THREAD_OPTIONS);
+    return (q2 & KRW27_TH_IN_MACH_EXCEPTION) == 0;
+}
 
 bool inject_guard_exception(uint64_t thread, uint64_t code)
 {
     if (!is_kaddr_valid(thread_get_t_tro(thread)))
     {
         printf("[%s:%d] got invalid tro of thread, not injecting exception since thread is dead", __FUNCTION__, __LINE__);
+        return false;
+    }
+    if (cy_kernel_is_terminus() && !thread_disable_user_jop(thread)) {
+        printf("[%s:%d] failed to disable user JOP on thread %#llx\n",
+               __FUNCTION__, __LINE__, thread);
         return false;
     }
 

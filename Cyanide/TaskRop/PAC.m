@@ -10,6 +10,7 @@
 #import "Exception.h"
 #import "../kexploit/kexploit_opa334.h"
 #import "../kexploit/kutils.h"
+#import "../kexploit/kernel_backend.h"
 
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
@@ -437,6 +438,8 @@ static uint64_t pac_sign_cached(uint64_t address, uint64_t modifier,
 }
 
 static uint64_t remote_pac_gated(uint64_t remoteThreadAddr, uint64_t address, uint64_t modifier) {
+    if (cy_kernel_is_terminus())
+        return native_strip(address);
     if(!gIsPACSupported)
         return address;
 

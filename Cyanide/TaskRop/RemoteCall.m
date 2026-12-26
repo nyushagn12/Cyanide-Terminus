@@ -2150,6 +2150,17 @@ static bool set_exception_port_on_thread_gated(mach_port_t exceptionPort, uint64
 bool sign_state(uint64_t signingThread, arm_thread_state64_internal *state, uint64_t pc, uint64_t lr)
 {
     reap_dead_port_names_if_needed("sign_state");
+    if (cy_kernel_is_terminus()) {
+        // Target thread has ARM_MACHINE_THREAD_DISABLE_USER_JOP set, so the
+        // kernel applies exception-reply state with NO_PTRAUTH. Send raw
+        // canonical addresses and drop the kernel-signed flags.
+        if (pc) state->__pc = pc;
+        if (lr) state->__lr = lr;
+        state->__flags &= ~(__DARWIN_ARM_THREAD_STATE64_FLAGS_KERNEL_SIGNED_PC |
+                            __DARWIN_ARM_THREAD_STATE64_FLAGS_KERNEL_SIGNED_LR |
+                            __DARWIN_ARM_THREAD_STATE64_FLAGS_IB_SIGNED_LR);
+        return true;
+    }
 
     if(gIsPACSupported) {
         uint64_t diver = 0;
@@ -2311,6 +2322,22 @@ static void rc_temp_stray_or_crash_reply(ExceptionMessage *e, const char *where)
     }
     rc_reply_crash_repark(e, FAKE_PC_TROJAN_CREATOR, FAKE_LR_TROJAN_CREATOR,
                           where);
+}
+
+void remote_call_prepare_reply(void)
+{
+    if (!cy_kernel_is_terminus()) return;
+    if (g_RC_trojanThreadAddr)
+        (void)thread_clear_in_mach_exception(g_RC_trojanThreadAddr);
+    if (g_RC_callThreadAddr)
+        (void)thread_clear_in_mach_exception(g_RC_callThreadAddr);
+    if (g_RC_threadList.count > 0) {
+        for (NSNumber *n in g_RC_threadList) {
+            uint64_t t = n.unsignedLongLongValue;
+            if (t && t != g_RC_trojanThreadAddr)
+                (void)thread_clear_in_mach_exception(t);
+        }
+    }
 }
 
 bool remote_call_current_success(void)
@@ -2724,6 +2751,11 @@ bool restore_trojan_thread(arm_thread_state64_internal *state)
                 return false;
             }
             state->__flags = exc.threadState.__flags;
+            if (cy_kernel_is_terminus()) {
+                reply_with_state(&exc, state);
+                printf("[RC] thread restore: trojan thread resumed with original state (raw iOS 27)\n");
+                return true;
+            }
             if (!sign_state(g_RC_trojanThreadAddr, state, state->__pc, state->__lr)) {
                 // PAC re-sign failed (KRW lost) — reply with the RAW original
                 // state instead. Its pc/lr came from the kernel's own trap
@@ -5890,6 +5922,9 @@ static int init_remote_call_internal(const char* process, bool useMigFilterBypas
     }
     g_RC_callThreadAddr = task_get_ipc_port_kobject(g_RC_taskAddr, (mach_port_t)callThreadPort);
     g_RC_callThreadPort = callThreadPort;   // round 24: orphan-terminate channel
+    if (is_kaddr_valid(g_RC_callThreadAddr) && cy_kernel_is_terminus()) {
+        (void)thread_disable_user_jop(g_RC_callThreadAddr);
+    }
     if (!is_kaddr_valid(g_RC_callThreadAddr)) {
         printf("[%s:%d] failed to resolve synthetic thread kobject port=0x%llx addr=%#llx\n",
                __FUNCTION__, __LINE__, callThreadPort, g_RC_callThreadAddr);

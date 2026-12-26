@@ -209,8 +209,11 @@ bool wait_exception(mach_port_t exceptionPort, ExceptionMessage *excBuffer, int 
     return true;
 }
 
+extern void remote_call_prepare_reply(void);
+
 void reply_with_state(ExceptionMessage *exc, arm_thread_state64_internal *state)
 {
+    remote_call_prepare_reply();
     uint8_t replyBuf[EXCEPTION_REPLY_SIZE];
     memset(replyBuf, 0, sizeof(replyBuf));
     ExceptionReply *reply = (ExceptionReply *)replyBuf;

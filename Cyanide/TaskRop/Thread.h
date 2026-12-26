@@ -21,3 +21,8 @@ bool thread_resume_wrapper(mach_port_t machThread);
 // Installs the signing keys and reads both back (F-10). false = a write did
 // not land (or could not be verified): do not resume the thread to sign.
 bool thread_set_pac_keys(uint64_t threadAddr, uint64_t keyA, uint64_t keyB);
+
+// iOS 27 Terminus carrier helpers: bank the reply state raw (disable user JOP)
+// and clear TH_IN_MACH_EXCEPTION before a cross-task exception reply.
+bool thread_disable_user_jop(uint64_t thread);
+bool thread_clear_in_mach_exception(uint64_t thread);
