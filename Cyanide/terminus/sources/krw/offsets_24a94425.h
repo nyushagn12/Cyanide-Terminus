@@ -439,6 +439,10 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
             offsets.thread_size = 0x5d0;
             offsets.thread_zone_element_size = 0x7d0;
         });
+        if (TerminusResolvedTaskSharedSlideOffset) {
+            offsets.task_shared_region_slide =
+                TerminusResolvedTaskSharedSlideOffset;
+        }
         return &offsets;
     }
     if (target == KRWDuoRemoteCallTarget24A446H18Phone16) {
