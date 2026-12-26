@@ -3520,6 +3520,19 @@ static void settings_destroy_springboard_remote_call_locked_internal_ex(const ch
     if (!g_springboard_rc_ready) return;
 
     if (TerminusDuoRemoteCallSupported()) {
+        // Terminus has no legacy RemoteCall target-switch path yet. Keeping
+        // the live Duo session open avoids tearing down SpringBoard's handler
+        // and setting the reboot-required latch for a switch that would be
+        // refused anyway.
+        if (reason && strstr(reason, "switching to")) {
+            printf("[SETTINGS] keeping Duo SpringBoard session across unsupported target switch: %s\n",
+                   reason);
+            g_springboard_rc_ready = 0;
+            g_springboard_sandbox_escaped = 0;
+            if (notifyState)
+                settings_notify_remote_call_state_changed_preserving_applied(preserveApplied);
+            return;
+        }
         printf("[SETTINGS] stopping Duo SpringBoard session%s%s\n",
                reason ? ": " : "", reason ?: "");
         TerminusDuoGeneralSessionStop();

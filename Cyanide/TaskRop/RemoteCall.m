@@ -5101,6 +5101,17 @@ void remote_call_retry_pending_cleanup(void)
 }
 
 int init_remote_call(const char* process, bool useMigFilterBypass) {
+    // iOS 27 Terminus uses the Duo general session for all remote calls. The
+    // legacy EXC_GUARD injector below is not validated on these builds and
+    // corrupted a target task (kalloc "element modified after free") when a
+    // tweak such as Powercuff switched to thermalmonitord. Refuse it cleanly.
+    if (terminus_backend_is_active()) {
+        printf("[RemoteCall] legacy init_remote_call(%s) refused on Terminus; "
+               "transient target switching is not supported yet\n",
+               process ?: "?");
+        remote_call_note_init_failure(RemoteCallInitFailureOther, 0);
+        return -1;
+    }
     // Wedge latch: a previous init wedged uninterruptibly and was externally
     // aborted by the init watchdog. Its thread may still hold the init mutex,
     // so queueing here would block the caller forever — refuse fast instead.
