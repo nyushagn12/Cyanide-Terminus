@@ -4123,6 +4123,35 @@ struct VMShmem *get_shmem_for_page(uint64_t pageAddr)
     struct VMShmem newShmem = vm_map_remote_page(g_RC_vmMap, pageAddr);
     if (!newShmem.localAddress) {
         release_unmapped_shmem(&newShmem);
+        // iOS 27: anonymous pages are created with vm_map_entry+0x28 == 0
+        // (VM_OBJECT_NULL) until first touched. Fault the target page in with a
+        // tiny remote call, then retry the map. The universal IPC mutex is
+        // already held by remote_read/write here, so use the unlocked internal
+        // stable-call path directly (calling do_remote_call_stable would
+        // deadlock on the same mutex).
+        uint32_t faultProt = 0;
+        if (vm_map_entry_needs_fault(g_RC_vmMap, pageAddr, &faultProt)) {
+            const char *faultFn = (faultProt & 2) ? "memset" :
+                                  ((faultProt & 1) ? "memchr" : NULL);
+            if (faultFn) {
+                uint64_t pc = (uint64_t)dlsym(RTLD_DEFAULT, faultFn);
+                if (pc) {
+                    if (faultProt & 2) {
+                        do_remote_call_stable_addr_internal(100, pc, faultFn,
+                                                            pageAddr, 0, PAGE_SIZE,
+                                                            0, 0, 0, 0, 0);
+                    } else {
+                        do_remote_call_stable_addr_internal(100, pc, faultFn,
+                                                            pageAddr, 0xff, 1,
+                                                            0, 0, 0, 0, 0);
+                    }
+                    newShmem = vm_map_remote_page(g_RC_vmMap, pageAddr);
+                }
+            }
+        }
+    }
+    if (!newShmem.localAddress) {
+        release_unmapped_shmem(&newShmem);
         static volatile uint64_t shmemRetryEvents = 0;
         uint64_t events = __sync_add_and_fetch(&shmemRetryEvents, 1);
         if (events == 1 || (events % 64) == 0) {

@@ -98,6 +98,11 @@ struct VMEntryInfo {
 };
 void vm_map_iterate_entries(uint64_t vm_map_ptr, void (^itBlock)(uint64_t start, uint64_t end, uint64_t entry, BOOL *stop));
 bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out);
+// True when the entry containing address is an unfaulted anonymous mapping on
+// the iOS 27 layout (vm_map_entry+0x28 == VM_OBJECT_NULL). out_prot receives
+// its protection bits (entry+0x38 bits 4..6); callers fault the page remotely
+// and retry the shmem map.
+bool vm_map_entry_needs_fault(uint64_t vmMap, uint64_t address, uint32_t *out_prot);
 // Maps `len` bytes (page multiple) of `object` at object offset
 // `objectOffset` (page aligned) into this process; release with
 // vm_shmem_release(&shmem, len).
