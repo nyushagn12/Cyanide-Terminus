@@ -28,6 +28,7 @@
 #import "Exception.h"
 #import "PAC.h"
 #import "Thread.h"
+#import "TerminusRemoteCall.h"
 #import "MigFilterBypassThread.h"
 #import "../kexploit/kexploit_opa334.h"
 #import "../kexploit/ksafe.h"
@@ -2405,6 +2406,19 @@ uint64_t do_remote_call_temp(int timeout, const char *name,
         g_RC_success = false;
         return (uint64_t)-1;
     }
+    if (trc_is_active()) {
+        uint64_t pcAddr = name ? (uint64_t)dlsym(RTLD_DEFAULT, name) : 0;
+        if (!pcAddr) {
+            g_RC_success = false;
+            return 0;
+        }
+        uint64_t args[8] = { x0, x1, x2, x3, x4, x5, x6, x7 };
+        bool ok = false;
+        uint64_t res = trc_call_pc(pcAddr, args, timeout, &ok);
+        t_rc_last_call_ok = ok;
+        if (!ok) g_RC_success = false;
+        return res;
+    }
     if (!remote_call_inflight_begin("call-temp")) {
         g_RC_success = false;
         return 0;
@@ -2530,6 +2544,22 @@ uint64_t do_remote_call_stable(int timeout, const char *name,
         g_RC_success = false;
         return 0;
     }
+    if (trc_is_active()) {
+        uint64_t pcAddr = name ? (uint64_t)dlsym(RTLD_DEFAULT, name) : 0;
+        if (!pcAddr) {
+            printf("[TRC] stable call: symbol not found: %s\n", name ?: "(null)");
+            g_RC_success = false;
+            remote_call_inflight_end("call-stable");
+            return 0;
+        }
+        uint64_t args[8] = { x0, x1, x2, x3, x4, x5, x6, x7 };
+        bool ok = false;
+        uint64_t res = trc_call_pc(pcAddr, args, timeout, &ok);
+        t_rc_last_call_ok = ok;
+        if (!ok) g_RC_success = false;
+        remote_call_inflight_end("call-stable");
+        return res;
+    }
     pthread_once(&g_universal_ipc_mutex_once, init_universal_mutex);
     pthread_mutex_lock(&g_universal_ipc_mutex);
     uint64_t res = 0;
@@ -2576,6 +2606,15 @@ uint64_t do_remote_call_stable_addr(int timeout, uint64_t pcAddr, const char *na
     if (!remote_call_inflight_begin("call-stable-addr")) {
         g_RC_success = false;
         return 0;
+    }
+    if (trc_is_active()) {
+        uint64_t args[8] = { x0, x1, x2, x3, x4, x5, x6, x7 };
+        bool ok = false;
+        uint64_t res = trc_call_pc(pcAddr, args, timeout, &ok);
+        t_rc_last_call_ok = ok;
+        if (!ok) g_RC_success = false;
+        remote_call_inflight_end("call-stable-addr");
+        return res;
     }
     pthread_once(&g_universal_ipc_mutex_once, init_universal_mutex);
     pthread_mutex_lock(&g_universal_ipc_mutex);
@@ -3797,6 +3836,23 @@ void abandon_remote_call_internal(void) {
         excport_teardown_bypass_end("abandon");
         return;
     }
+    if (trc_is_active()) {
+        trc_destroy_session(true);
+        g_RC_success = false;
+        g_RC_taskAddr = 0;
+        g_RC_pid = 0;
+        g_RC_vmMap = 0;
+        g_RC_trojanMem = 0;
+        g_RC_trojanThreadAddr = 0;
+        g_RC_callThreadAddr = 0;
+        g_RC_firstExceptionPort = MACH_PORT_NULL;
+        g_RC_secondExceptionPort = MACH_PORT_NULL;
+        g_RC_processGeneration = 0;
+        g_RC_threadList = [NSMutableArray new];
+        clear_remote_shmem_cache();
+        excport_teardown_bypass_end("abandon");
+        return;
+    }
 
     // Skip every SB-side IPC. Caller has decided that the remote task is dead
     // (typically SpringBoard finished a respawn). Touching the dead trojan
@@ -3881,6 +3937,23 @@ int destroy_remote_call_internal(void) {
         g_RC_processGeneration = 0;
         g_RC_success = false;
         g_RC_threadList = [NSMutableArray new];
+        excport_teardown_bypass_end("destroy");
+        return 0;
+    }
+    if (trc_is_active()) {
+        trc_destroy_session(false);
+        g_RC_success = false;
+        g_RC_taskAddr = 0;
+        g_RC_pid = 0;
+        g_RC_vmMap = 0;
+        g_RC_trojanMem = 0;
+        g_RC_trojanThreadAddr = 0;
+        g_RC_callThreadAddr = 0;
+        g_RC_firstExceptionPort = MACH_PORT_NULL;
+        g_RC_secondExceptionPort = MACH_PORT_NULL;
+        g_RC_processGeneration = 0;
+        g_RC_threadList = [NSMutableArray new];
+        clear_remote_shmem_cache();
         excport_teardown_bypass_end("destroy");
         return 0;
     }
@@ -4037,7 +4110,7 @@ int destroy_remote_call_internal(void) {
 }
 
 bool remote_call_has_local_state(void) {
-    return g_RC_vphoneBridge ||
+    return trc_is_active() || g_RC_vphoneBridge ||
            g_RC_taskAddr ||
            MACH_PORT_VALID(g_RC_firstExceptionPort) ||
            MACH_PORT_VALID(g_RC_secondExceptionPort) ||
@@ -4164,7 +4237,14 @@ struct VMShmem *get_shmem_for_page(uint64_t pageAddr)
             if (faultFn) {
                 uint64_t pc = (uint64_t)dlsym(RTLD_DEFAULT, faultFn);
                 if (pc) {
-                    if (faultProt & 2) {
+                    if (trc_is_active()) {
+                        uint64_t args[8] = { pageAddr,
+                            (faultProt & 2) ? 0ULL : 0xffULL,
+                            (faultProt & 2) ? (uint64_t)PAGE_SIZE : 1ULL,
+                            0, 0, 0, 0, 0 };
+                        bool ok = false;
+                        (void)trc_call_pc(pc, args, 10000, &ok);
+                    } else if (faultProt & 2) {
                         do_remote_call_stable_addr_internal(100, pc, faultFn,
                                                             pageAddr, 0, PAGE_SIZE,
                                                             0, 0, 0, 0, 0);
@@ -4851,6 +4931,50 @@ int init_remote_call(const char* process, bool useMigFilterBypass) {
     atomic_fetch_sub_explicit(&g_rc_init_contenders, 1, memory_order_acq_rel);
     if (contenders > 0)
         printf("[RC] INIT SINGLE-FLIGHT: previous init finished — proceeding\n");
+
+    if (cy_kernel_is_terminus()) {
+        RemoteCallState *st = remote_call_current_state();
+        clear_remote_shmem_cache();
+        remote_call_note_init_failure(RemoteCallInitFailureNone, 0);
+        g_RC_vphoneBridge = false;
+        g_RC_pacKeysCached = false;
+        g_RC_pacKeyA = 0;
+        g_RC_pacKeyB = 0;
+        g_RC_processGeneration = 0;
+        g_RC_success = false;
+        uint64_t procOverride = g_RC_targetProcOverride;
+        g_RC_targetProcOverride = 0;
+        RemoteCallInitFailure fail = RemoteCallInitFailureNone;
+        uint32_t pid = 0;
+        uint64_t task = 0, vmMap = 0, trojanMem = 0, trojanThread = 0, callThread = 0;
+        int trc = trc_init_session(process, useMigFilterBypass, procOverride,
+                                   &fail, &pid, &task, &vmMap, &trojanMem,
+                                   &trojanThread, &callThread);
+        if (trc == 0) {
+            st->taskAddr = task;
+            st->pid = (int)pid;
+            st->vmMap = vmMap;
+            st->trojanMem = trojanMem;
+            st->trojanThreadAddr = trojanThread;
+            st->callThreadAddr = callThread;
+            st->creatingExtraThread = true;
+            st->success = true;
+            st->threadList = [NSMutableArray new];
+            st->processGeneration = rc_process_generation_for((int)pid, task);
+            printf("[TRC] RemoteCall init OK process=%s pid=%u task=%#llx "
+                   "vmMap=%#llx scratch=%#llx\n", process ?: "?",
+                   pid, (unsigned long long)task,
+                   (unsigned long long)vmMap,
+                   (unsigned long long)trojanMem);
+        } else {
+            remote_call_note_init_failure(fail, pid);
+            st->success = false;
+        }
+        pthread_mutex_unlock(&g_rc_init_mutex);
+        remote_call_inflight_end("init-hijack");
+        return trc;
+    }
+
     // Arm the last-rites watchdog AFTER winning the mutex (single-flight means
     // at most one monitor exists; contenders blocked on the mutex above do not
     // spawn one). Retired by bumping the generation the moment init returns.
