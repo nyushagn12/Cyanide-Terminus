@@ -51,6 +51,7 @@ extern mach_port_t pthread_mach_thread_np(pthread_t);
 #define TS_OS_REASON_GUARD      23ULL
 #define TS_EXC_GUARD_TYPE       12ULL
 #define TS_LOCK_RELEASE         0x40000000U
+#define TS_EXCEPTION_REPLY_SIZE 0x13c
 
 typedef struct {
     int active;
@@ -273,11 +274,11 @@ static bool ts_task_still_alive(uint64_t task, int pid)
 
 static bool ts_statereply(ExceptionMessage *exc, arm_thread_state64_internal *state)
 {
-    uint8_t replyBuf[EXCEPTION_REPLY_SIZE];
+    uint8_t replyBuf[TS_EXCEPTION_REPLY_SIZE];
     memset(replyBuf, 0, sizeof(replyBuf));
     ExceptionReply *reply = (ExceptionReply *)replyBuf;
     reply->Head.msgh_bits        = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
-    reply->Head.msgh_size        = EXCEPTION_REPLY_SIZE;
+    reply->Head.msgh_size        = TS_EXCEPTION_REPLY_SIZE;
     reply->Head.msgh_remote_port = exc->Head.msgh_remote_port;
     reply->Head.msgh_local_port  = MACH_PORT_NULL;
     reply->Head.msgh_id          = exc->Head.msgh_id + 100;
@@ -288,7 +289,7 @@ static bool ts_statereply(ExceptionMessage *exc, arm_thread_state64_internal *st
     memcpy(&reply->threadState, state, sizeof(arm_thread_state64_internal));
     kern_return_t kr = mach_msg((mach_msg_header_t *)replyBuf,
                                 MACH_SEND_MSG,
-                                EXCEPTION_REPLY_SIZE, 0,
+                                TS_EXCEPTION_REPLY_SIZE, 0,
                                 MACH_PORT_NULL,
                                 MACH_MSG_TIMEOUT_NONE,
                                 MACH_PORT_NULL);
@@ -499,8 +500,8 @@ static bool ts_install_exception_port(ts_session_t *s, mach_port_t exceptionPort
         mach_port_deallocate(mach_task_self(), machThread);
         return false;
     }
-    arm_thread_state64_set_pc_fptr(state, setPortFn);
-    arm_thread_state64_set_lr_fptr(state, pthreadExitFn);
+    arm_thread_state64_set_pc_fptr((arm_thread_state64_t *)&state, setPortFn);
+    arm_thread_state64_set_lr_fptr((arm_thread_state64_t *)&state, pthreadExitFn);
     uint64_t exceptionMask = EXC_MASK_GUARD | EXC_MASK_BAD_ACCESS |
         EXC_MASK_BAD_INSTRUCTION | EXC_MASK_BREAKPOINT | EXC_MASK_ARITHMETIC;
     state.__x[0] = s->dummyMach;
@@ -1070,7 +1071,6 @@ int trc_init_session(const char *process,
     uint64_t createFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "pthread_create_suspended_np");
     uint64_t machThreadFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "pthread_mach_thread_np");
     uint64_t resumeFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "thread_resume");
-    uint64_t exitFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "pthread_exit");
     uint64_t termFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "thread_terminate");
     uint64_t startFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "getpid");
     bool synthOk = false;
