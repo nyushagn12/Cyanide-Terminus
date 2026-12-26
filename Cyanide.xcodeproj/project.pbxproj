@@ -303,6 +303,10 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/kaslr",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/partial/include",
 				);
 				INFOPLIST_FILE = Cyanide/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Cyanide;
@@ -332,9 +336,13 @@
 				OTHER_LDFLAGS = "$(inherited)";
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.zeroxjf.ios-cyanide1";
 				PRODUCT_NAME = Cyanide;
@@ -364,6 +372,10 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/kaslr",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/partial/include",
 				);
 				INFOPLIST_FILE = Cyanide/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Cyanide;
@@ -393,9 +405,13 @@
 				OTHER_LDFLAGS = "$(inherited)";
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.zeroxjf.ios-cyanide1";
 				PRODUCT_NAME = Cyanide;
@@ -559,6 +575,10 @@
 				);
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/kaslr",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/Cyanide/kexploit/terminus/third_party/partial/include",
 				);
 				INFOPLIST_FILE = Cyanide/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Cyanide VPhone";
@@ -588,9 +608,13 @@
 				OTHER_LDFLAGS = "$(inherited)";
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
+					"-lcompression",
+					"-lz",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.zeroxjf.ios-cyanide1";
 				PRODUCT_NAME = Cyanide;

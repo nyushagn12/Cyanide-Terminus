@@ -20,6 +20,7 @@
 #import "AppDelegate.h"   // round 31: cyanide_launch_trace
 #import "VPhoneDebug.h"
 #import "kexploit/kexploit_opa334.h"
+#import "kexploit/kernel_backend.h"
 #import "kexploit/offsets.h"
 #import "kexploit/krw.h"
 #import "tweaks/sbcustomizer.h"
@@ -2964,20 +2965,21 @@ BOOL settings_device_supported(void)
     return YES;
 #endif
 
-    // iPhone 17 and newer (A19 / A19 Pro) and the M5 iPad Pro: Memory Integrity
-    // Enforcement blocks the exploit, so refuse up front rather than failing
-    // later with no explanation.
-    if (is_unsupported_new_device()) return NO;
-
-    BOOL ios17to18 =
-        settings_compare_system_version(@"17.0") != NSOrderedAscending &&
-        settings_compare_system_version(@"18.7.1") != NSOrderedDescending;
-
-    BOOL ios26 =
-        settings_compare_system_version(@"26.0") != NSOrderedAscending &&
-        settings_compare_system_version(@"26.0.1") != NSOrderedDescending;
-
-    return ios17to18 || ios26;
+    CYKernelBackendKind backend = cy_kernel_backend_kind();
+    if (backend == CYKernelBackendTerminus) {
+        // An exact Terminus device/build profile exists, so the kernel
+        // exploit itself can run. Kernel-access status is still reported by
+        // the run screen; Cyanide's iOS 27 tweak-runner offsets are tracked
+        // separately and logged on run.
+        return YES;
+    }
+    if (backend == CYKernelBackendDarkSword) {
+        // iPhone 17 and newer (A19 / A19 Pro) and the M5 iPad Pro: Memory
+        // Integrity Enforcement blocks the DarkSword exploit.
+        if (is_unsupported_new_device()) return NO;
+        return YES;
+    }
+    return NO;
 }
 
 NSString *settings_unsupported_message(void)
@@ -2986,12 +2988,7 @@ NSString *settings_unsupported_message(void)
 #if CYANIDE_VPHONE_DEBUG
     return [NSString stringWithFormat:@"VPhone debug build is bypassing Cyanide's iOS version gate on iOS %@.", version];
 #endif
-    if (is_unsupported_new_device()) {
-        return @"Not supported on this device: Memory Integrity Enforcement "
-                "(iPhone 17 and newer, M5 iPad Pro) blocks the kernel exploit "
-                "this relies on.";
-    }
-    return [NSString stringWithFormat:@"Not supported on iOS %@. Supported: iOS/iPadOS 17.0-18.7.1 or 26.0-26.0.1.", version];
+    return cy_kernel_unsupported_reason();
 }
 
 // Stage timing for the apply log. Each settings_progress() closes the previous
