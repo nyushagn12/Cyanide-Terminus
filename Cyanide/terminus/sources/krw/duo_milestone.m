@@ -362,6 +362,7 @@ typedef struct {
     BOOL resumed;
     uint32_t localSharedCacheSlide;
     uint32_t targetSharedCacheSlide;
+    uint64_t callStackTop;
 } RCDuoPACSigner;
 
 static void RCInitializePACSigner(RCDuoPACSigner *signer);
@@ -6683,14 +6684,27 @@ static BOOL RCPrepareCrossProcessExceptionReply(
     }
     if (!RCWrite64(kernelThread + o->thread_options, replyOptions,
                    error, [phase stringByAppendingString:
-                       @" TH_IN_MACH_EXCEPTION clear"]) ||
+                       @" TH_IN_MACH_EXCEPTION clear"])) {
+        return NO;
+    }
+    BOOL fastGeneral =
+        KRWDuoRemoteCallCurrentTarget() == KRWDuoRemoteCallTarget24A446A15 &&
+        [phase hasPrefix:@"general-session:"];
+    // The observed write already proves the reply-options store is visible in
+    // the bulk cache. On the A15 general-session path let ANE unloads drain
+    // asynchronously while the target thread executes the remote function;
+    // this removes one full unload-drain from every remote call. Session
+    // teardown and setup phases still perform the full quiesce.
+    if (!fastGeneral &&
         !RCQuiesceTransport(180000, logger, error,
                             [@"state-reply-" stringByAppendingString:phase])) {
         return NO;
     }
-    RCLog(logger,
-        @"RC DUO STATE_REPLY phase=%@ policy=mach-exception-bit-clear options=0x%016llx",
-        phase, (unsigned long long)replyOptions);
+    if (!fastGeneral) {
+        RCLog(logger,
+            @"RC DUO STATE_REPLY phase=%@ policy=mach-exception-bit-clear options=0x%016llx",
+            phase, (unsigned long long)replyOptions);
+    }
     return YES;
 }
 
@@ -9142,6 +9156,8 @@ static BOOL RCDuoRemoteDispatch(
     }
     CFAbsoluteTime timingTranslated = timing ? CFAbsoluteTimeGetCurrent() : 0;
     RCDuoThreadState state = pending->state;
+    if (signer->callStackTop && [label hasPrefix:@"general-session:"])
+        state.sp = signer->callStackTop;
     uint64_t signedPC = 0, signedLR = 0;
     BOOL noPtrauth =
         (state.flags & RCArmThreadState64NoPtrauth) != 0;
@@ -9202,11 +9218,16 @@ static BOOL RCDuoRemoteDispatch(
     *pendingActive = YES;
     BOOL valid = next.exception == EXC_BAD_ACCESS && next.codeCount >= 2 &&
         next.code[1] == UINT64_C(0x401);
-    RCLog(logger,
-        @"RC DUO CALL call=%@ mode=%@ function=0x%016llx return=0x%016llx exception=%u code1=0x%016llx valid=%d",
-        label, noPtrauth ? @"no-ptrauth" : @"signed",
-        targetFunction, next.state.x[0], next.exception,
-        next.codeCount >= 2 ? next.code[1] : 0, valid);
+    BOOL quietGeneral =
+        KRWDuoRemoteCallCurrentTarget() == KRWDuoRemoteCallTarget24A446A15 &&
+        [label hasPrefix:@"general-session:"];
+    if (!quietGeneral) {
+        RCLog(logger,
+            @"RC DUO CALL call=%@ mode=%@ function=0x%016llx return=0x%016llx exception=%u code1=0x%016llx valid=%d",
+            label, noPtrauth ? @"no-ptrauth" : @"signed",
+            targetFunction, next.state.x[0], next.exception,
+            next.codeCount >= 2 ? next.code[1] : 0, valid);
+    }
     if (!valid) {
         if (error) *error = RCError(161, [NSString stringWithFormat:
             @"remote call %@ did not reach the return sentinel", label]);
@@ -10490,6 +10511,23 @@ static BOOL RCDuoGeneralSessionLoop(
         if (error) *error = RCError(186,
             @"general-session target scratch allocation returned NULL");
         return NO;
+    }
+    // Give every general-session call a clean 512 KiB stack in SpringBoard
+    // instead of reusing the hijacked thread's stack. Deep UIKit / physics
+    // calls (Gravity Lite, Themer, ...) then cannot collide with the target
+    // thread's original frames or hit its stack limit.
+    uint64_t stackArgs[8] = {0x80000, 0, 0, 0, 0, 0, 0, 0};
+    uint64_t callStack = 0;
+    if (RCDuoRemoteDispatch(signer, targetThread, targetOriginalOptions,
+            exceptionPort, pending, pendingActive, mallocFn, stackArgs, 1,
+            NULL, 0, &callStack, logger, error,
+            @"general-session:stack-malloc") &&
+        callStack && callStack <= kDuoUserVAMask) {
+        uint64_t top = (callStack + 0x80000 - 0x40) & ~UINT64_C(0xF);
+        signer->callStackTop = top;
+        RCLog(logger,
+            @"RC DUO GENERAL_STACK base=0x%016llx top=0x%016llx size=0x80000",
+            callStack, top);
     }
 
     BOOL workerReadSession = NO;
